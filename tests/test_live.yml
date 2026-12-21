@@ -1,0 +1,204 @@
+---
+# Live integration test against a real AAP 2.5+ platform gateway.
+#
+# Creates a DISABLED SAML authenticator pointing at a stand-in IdP, verifies the
+# ACS URL / SP metadata read-back, idempotency, drift detection and maps, then
+# removes everything it created (authenticator, its maps, the test team), even
+# when an assertion fails. It never enables SAML or touches local login.
+#
+#   ANSIBLE_ROLES_PATH=.. ansible-playbook tests/test_live.yml -e @/path/to/creds.yml
+#
+# creds.yml: aap_hostname plus aap_token (or aap_username / aap_password).
+- name: Live integration test of aap_saml_authentication
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    __test_dir: "{{ playbook_dir }}/.test_artifacts_live"
+    __test_name: zz-aap-saml-role-test
+    __test_org: Default
+    __test_team: zz-aap-saml-role-test-team
+    # Role vars are private to include_role, so the test's own API calls use
+    # the public creds-file variables directly.
+    __test_url: >-
+      {{ ((aap_hostname is match('^https?://')) | ternary(aap_hostname, 'https://' ~ aap_hostname)) | regex_replace('/+$', '') }}
+    __test_use_token: "{{ aap_token | default('') | length > 0 }}"
+
+    aap_saml_authenticator_name: "{{ __test_name }}"
+    aap_saml_enabled: false
+    aap_saml_idp_type: okta
+    aap_saml_idp_url: https://idp.example.com/app/test/sso/saml
+    aap_saml_idp_entity_id: http://www.okta.com/test
+    aap_saml_idp_cert_file: "{{ __test_dir }}/idp-cert.pem"
+    aap_saml_sp_generate_cert: true
+    aap_saml_sp_cert_dir: "{{ __test_dir }}/sp"
+    aap_saml_sp_key_size: 2048
+    aap_saml_contact_email: automation@example.com
+    aap_saml_sp_metadata_dest: "{{ __test_dir }}/sp-metadata.xml"
+    aap_saml_allowed_groups: [zz-test-users]
+    aap_saml_superuser_groups: [zz-test-admins]
+    aap_saml_manage_organizations_and_teams: true
+    aap_saml_authenticator_maps:
+      - name: "{{ __test_name }} - Org Members"
+        map_type: organization
+        organization: "{{ __test_org }}"
+        groups: [zz-test-users]
+      - name: "{{ __test_name }} - Team Admins"
+        map_type: team
+        organization: "{{ __test_org }}"
+        team: "{{ __test_team }}"
+        role: Team Admin
+        groups: [zz-test-team-admins]
+
+  tasks:
+    - name: Generate a stand-in IdP signing certificate
+      block:
+        - name: Create the test artifact directory
+          ansible.builtin.file:
+            path: "{{ __test_dir }}"
+            state: directory
+            mode: "0700"
+
+        - name: Generate the stand-in IdP key
+          community.crypto.openssl_privatekey:
+            path: "{{ __test_dir }}/idp-key.pem"
+            size: 2048
+            mode: "0600"
+
+        - name: Generate the stand-in IdP CSR
+          community.crypto.openssl_csr_pipe:
+            privatekey_path: "{{ __test_dir }}/idp-key.pem"
+            common_name: idp.example.com
+          register: __test_idp_csr
+          changed_when: false
+
+        - name: Generate the stand-in IdP certificate
+          community.crypto.x509_certificate:
+            path: "{{ __test_dir }}/idp-cert.pem"
+            csr_content: "{{ __test_idp_csr.csr }}"
+            privatekey_path: "{{ __test_dir }}/idp-key.pem"
+            provider: selfsigned
+            mode: "0644"
+
+    - name: Run the role and always clean up
+      block:
+        # ---- 1. Create ------------------------------------------------------
+        - name: "Run 1: create the authenticator and maps"
+          ansible.builtin.include_role:
+            name: aap_saml_authentication
+
+        - name: "Run 1: assert creation and SP read-back"
+          ansible.builtin.assert:
+            that:
+              - aap_saml_authenticator_result is changed
+              - aap_saml_acs_url is search('/api/gateway/social/complete/.+/$')
+              - aap_saml_sp_metadata_url is search('/api/gateway/v1/authenticators/[0-9]+/metadata/$')
+              - aap_saml_sp_metadata_valid | bool
+              - aap_saml_sp_metadata is search('entityID="' ~ (__test_url | regex_escape) ~ '"')
+              - aap_saml_sp_metadata is search(aap_saml_acs_url | regex_escape)
+              - aap_saml_authenticator_maps_result.results | selectattr('changed') | list | length == 4
+            fail_msg: "Run 1 failed: {{ aap_saml_authenticator_result | default({}) | to_json }}"
+
+        - name: "Run 1: assert the SP metadata file was written"
+          ansible.builtin.stat:
+            path: "{{ aap_saml_sp_metadata_dest }}"
+          register: __test_metadata_file
+          failed_when: not __test_metadata_file.stat.exists
+
+        # ---- 2. Idempotency -------------------------------------------------
+        - name: "Run 2: re-run with identical settings"
+          ansible.builtin.include_role:
+            name: aap_saml_authentication
+
+        - name: "Run 2: assert nothing changed"
+          ansible.builtin.assert:
+            that:
+              - aap_saml_authenticator_result is skipped
+              - aap_saml_authenticator_maps_result.results | selectattr('changed') | list | length == 0
+            fail_msg: >-
+              Not idempotent. Authenticator: {{ aap_saml_authenticator_result | default({}) | to_json }}
+              Changed maps: {{ aap_saml_authenticator_maps_result.results | selectattr('changed') | map(attribute='item.name') | list }}
+
+        # ---- 3. Drift -------------------------------------------------------
+        - name: "Run 3: change an attribute mapping and drop the superuser map"
+          ansible.builtin.include_role:
+            name: aap_saml_authentication
+          vars:
+            aap_saml_attr_email: mail
+            aap_saml_superuser_groups: []
+
+        - name: "Run 3: assert drift was corrected"
+          ansible.builtin.assert:
+            that:
+              - aap_saml_authenticator_result is changed
+              - __test_changed_maps == [__test_name ~ ' - Superusers']
+            fail_msg: "Drift run: authenticator={{ aap_saml_authenticator_result | default({}) | to_json }} changed maps={{ __test_changed_maps }}"
+          vars:
+            __test_changed_maps: "{{ aap_saml_authenticator_maps_result.results | selectattr('changed') | map(attribute='item.name') | list }}"
+
+        - name: "Run 3: confirm the new email attribute and map state in the gateway"
+          ansible.builtin.uri:
+            url: "{{ __test_url }}/api/gateway/v1/authenticators/{{ aap_saml_authenticator_id }}/authenticator_maps/"
+            headers: "{{ {'Authorization': 'Bearer ' ~ aap_token} if __test_use_token | bool else {} }}"
+            url_username: "{{ omit if __test_use_token | bool else aap_username }}"
+            url_password: "{{ omit if __test_use_token | bool else aap_password }}"
+            force_basic_auth: "{{ not (__test_use_token | bool) }}"
+            validate_certs: "{{ aap_validate_certs | default(true) | bool }}"
+            return_content: true
+          register: __test_maps_api
+          no_log: true
+
+        - name: "Run 3: assert gateway state"
+          ansible.builtin.assert:
+            that:
+              - __aap_saml_lookup.json.results[0].configuration.IDP_ATTR_EMAIL == 'mail'
+              - not __aap_saml_lookup.json.results[0].enabled
+              - __test_map_names | sort == __test_expected | sort
+            fail_msg: "Gateway maps: {{ __test_map_names }}"
+          vars:
+            __test_map_names: "{{ __test_maps_api.json.results | map(attribute='name') | list }}"
+            __test_expected:
+              - "{{ __test_name }} - Allowed Groups"
+              - "{{ __test_name }} - Org Members"
+              - "{{ __test_name }} - Team Admins"
+
+      always:
+        # ---- 4. Cleanup -----------------------------------------------------
+        - name: "Cleanup: remove the test authenticator (cascades to its maps)"
+          ansible.builtin.include_role:
+            name: aap_saml_authentication
+          vars:
+            aap_saml_state: absent
+
+        - name: "Cleanup: assert the removal was reported"
+          ansible.builtin.assert:
+            that:
+              - aap_saml_remove_result is changed
+            quiet: true
+
+        - name: "Cleanup: remove the test team"
+          ansible.platform.team:
+            name: "{{ __test_team }}"
+            organization: "{{ __test_org }}"
+            state: absent
+            aap_hostname: "{{ __test_url }}"
+            aap_token: "{{ aap_token if __test_use_token | bool else omit }}"
+            aap_username: "{{ omit if __test_use_token | bool else aap_username }}"
+            aap_password: "{{ omit if __test_use_token | bool else aap_password }}"
+            aap_validate_certs: "{{ aap_validate_certs | default(true) | bool }}"
+
+        - name: "Cleanup: confirm the authenticator is gone"
+          ansible.builtin.include_role:
+            name: aap_saml_authentication
+            tasks_from: lookup.yml
+
+        - name: "Cleanup: assert the authenticator is gone"
+          ansible.builtin.assert:
+            that:
+              - __aap_saml_lookup.json.count | int == 0
+
+        - name: "Cleanup: remove local test artifacts"
+          ansible.builtin.file:
+            path: "{{ __test_dir }}"
+            state: absent

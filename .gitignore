@@ -20,3 +20,4 @@ collections/
 # Test artifacts
 tests/.test_artifacts/
 .ansible/
+tests/.test_artifacts_live/

@@ -42,7 +42,7 @@ keep a break-glass local login.
 
 ## Requirements
 
-- AAP **2.5 or later** with the platform gateway. Field names were checked against the AAP 2.7
+- AAP **2.5 or later** with the platform gateway. Live-tested on AAP 2.7; field names were checked against the AAP 2.7
   sources (`django-ansible-base` SAML plugin, `ansible.platform` modules).
 - ansible-core **2.16+**.
 - Collections in [`requirements.yml`](requirements.yml): `ansible.platform` (certified, from
@@ -332,6 +332,25 @@ ANSIBLE_ROLES_PATH=.. ansible-lint
 ANSIBLE_ROLES_PATH=.. ansible-playbook tests/test_offline.yml \
   --tags aap_saml_preflight,aap_saml_certificates,aap_saml_build,test
 ```
+
+### Live integration test
+
+[`tests/test_live.yml`](tests/test_live.yml) runs the role against a real gateway.
+It never enables SAML and always cleans up after itself. The test:
+
+1. Creates a **disabled** authenticator `zz-aap-saml-role-test` that points at a stand-in IdP,
+   along with 4 maps and a test team in `Default`.
+2. Checks the ACS URL, the SP metadata URL and the SP metadata XML.
+3. Re-runs and checks that nothing changes.
+4. Changes one setting and checks that the role corrects it, confirming through the API.
+5. Always removes the authenticator, its maps and the team, then confirms they are gone.
+
+```bash
+# creds.yml: aap_hostname plus aap_token (or aap_username / aap_password)
+ANSIBLE_ROLES_PATH=.. ansible-playbook tests/test_live.yml -e @creds.yml
+```
+
+Verified against AAP 2.7 (`ansible.platform` 2.7.20260930).
 
 Task tags: `aap_saml_preflight`, `aap_saml_certificates`, `aap_saml_authenticator`,
 `aap_saml_maps`, `aap_saml_info` and `aap_saml_remove`. Every task also carries
