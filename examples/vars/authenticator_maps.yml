@@ -1,0 +1,63 @@
+---
+# IdP group -> AAP organization/team/RBAC role mappings.
+#
+# | IdP group              | Organization   | Team                | Role        |
+# |------------------------|----------------|---------------------|-------------|
+# | AAP-Linux-Admins       | Infrastructure | Linux               | Team Admin  |
+# | AAP-Windows-Admins     | Infrastructure | Windows             | Team Admin  |
+# | AAP-Network-Operators  | Infrastructure | Network             | Team Member |
+# | AAP-Security-Operators | Security       | Security Operations | Team Member |
+
+# Only members of these groups may log in through SAML.
+aap_saml_allowed_groups:
+  - AAP-Users
+  - AAP-Platform-Admins
+
+# Members become platform superusers.
+aap_saml_superuser_groups:
+  - AAP-Platform-Admins
+
+# Create the organizations/teams below if they do not exist yet.
+aap_saml_manage_organizations_and_teams: true
+
+aap_saml_authenticator_maps:
+  - name: Infrastructure Members
+    map_type: organization
+    organization: Infrastructure
+    role: Organization Member
+    groups: [AAP-Linux-Admins, AAP-Windows-Admins, AAP-Network-Operators]
+    order: 10
+
+  - name: Linux Administrators
+    map_type: team
+    organization: Infrastructure
+    team: Linux
+    role: Team Admin
+    groups: [AAP-Linux-Admins]
+    order: 20
+
+  - name: Windows Administrators
+    map_type: team
+    organization: Infrastructure
+    team: Windows
+    role: Team Admin
+    groups: [AAP-Windows-Admins]
+    order: 20
+
+  - name: Network Operators
+    map_type: team
+    organization: Infrastructure
+    team: Network
+    groups: [AAP-Network-Operators]   # role defaults to "Team Member"
+    order: 20
+
+  - name: Security Operations
+    map_type: team
+    organization: Security
+    team: Security Operations
+    order: 20
+    # Full trigger syntax instead of the "groups" shorthand:
+    triggers:
+      groups:
+        has_or:
+          - AAP-Security-Operators

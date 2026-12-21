@@ -1,0 +1,261 @@
+---
+argument_specs:
+  main:
+    short_description: Configure SAML authentication on the AAP platform gateway.
+    description:
+      - Creates or updates a SAML authenticator on the AAP 2.5+ platform gateway with
+        C(ansible.platform.authenticator), and IdP group/attribute to AAP access mappings
+        with C(ansible.platform.authenticator_map).
+      - The authenticator is created disabled by default to prevent lockouts; enable it with
+        O(aap_saml_enabled) once the IdP side is configured.
+      - Reads back the generated ACS URL and SP metadata so they can be registered with the IdP.
+    author:
+      - mlowcher
+    options:
+      # --- Connection ------------------------------------------------------
+      aap_saml_hostname:
+        type: str
+        description:
+          - Platform gateway URL, for example C(https://aap.example.com). A bare hostname gets C(https://).
+          - Falls back to C(aap_hostname), then E(AAP_HOSTNAME), E(GATEWAY_HOSTNAME), E(CONTROLLER_HOST).
+      aap_saml_username:
+        type: str
+        description:
+          - Gateway username, used when no token is given.
+          - Falls back to C(aap_username), then E(AAP_USERNAME), E(GATEWAY_USERNAME), E(CONTROLLER_USERNAME).
+      aap_saml_password:
+        type: str
+        no_log: true
+        description:
+          - Gateway password, used when no token is given.
+          - Falls back to C(aap_password), then E(AAP_PASSWORD), E(GATEWAY_PASSWORD), E(CONTROLLER_PASSWORD).
+      aap_saml_token:
+        type: raw
+        no_log: true
+        description:
+          - Gateway OAuth token (string, or the dict returned by C(ansible.platform.token)). Preferred over username/password.
+          - Falls back to C(aap_token), then E(AAP_TOKEN), E(GATEWAY_API_TOKEN), E(CONTROLLER_OAUTH_TOKEN).
+      aap_saml_validate_certs:
+        type: bool
+        description: Validate the gateway TLS certificate. Falls back to C(aap_validate_certs), then the environment, then C(true).
+      aap_saml_request_timeout:
+        type: int
+        default: 30
+        description: Timeout in seconds for gateway API requests.
+
+      # --- Behaviour -------------------------------------------------------
+      aap_saml_state:
+        type: str
+        default: present
+        choices: [present, absent]
+        description:
+          - V(present) creates/updates the authenticator and maps.
+          - V(absent) deletes the authenticator; the gateway deletes its maps with it.
+      aap_saml_no_log:
+        type: bool
+        default: true
+        description: Hide secrets (SP private key, credentials) in task output.
+
+      # --- Authenticator ---------------------------------------------------
+      aap_saml_authenticator_name:
+        type: str
+        default: SAML
+        description: Authenticator name. Also shown on the AAP login page.
+      aap_saml_authenticator_slug:
+        type: str
+        default: ""
+        description:
+          - Immutable slug; auto-generated when empty. The slug is part of the ACS URL.
+      aap_saml_enabled:
+        type: bool
+        default: false
+        description: Enable the authenticator. Keep V(false) until the IdP is configured and tested.
+      aap_saml_create_objects:
+        type: bool
+        default: true
+        description: Allow the authenticator to create users, organizations and teams.
+      aap_saml_remove_users:
+        type: bool
+        default: false
+        description: Remove users from teams/organizations they were previously added to when they authenticate through this source.
+      aap_saml_auto_migrate_users_to:
+        type: str
+        default: ""
+        description: Name of an authenticator to automatically migrate matching users to.
+      aap_saml_force_update:
+        type: bool
+        default: false
+        description:
+          - Always send the authenticator to the gateway, even when no drift is detected.
+          - Drift detection ignores the write-only C(SP_PRIVATE_KEY) (and C(CALLBACK_URL) unless overridden).
+
+      # --- Identity provider -----------------------------------------------
+      aap_saml_idp_type:
+        type: str
+        default: generic
+        choices: [generic, okta, entra_id, keycloak, adfs]
+        description: Selects the attribute-name preset. Explicit C(aap_saml_attr_*) values override the preset.
+      aap_saml_idp_url:
+        type: str
+        default: ""
+        description: IdP single sign-on (login) URL. Required when O(aap_saml_state=present).
+      aap_saml_idp_entity_id:
+        type: str
+        default: ""
+        description: IdP entity ID (issuer). Required when O(aap_saml_state=present).
+      aap_saml_idp_cert:
+        type: str
+        default: ""
+        description: IdP signing certificate as PEM content.
+      aap_saml_idp_cert_file:
+        type: str
+        default: ""
+        description: Path on the control node to the IdP signing certificate (PEM). Used when O(aap_saml_idp_cert) is empty.
+
+      # --- Attribute mapping -----------------------------------------------
+      aap_saml_attr_username:
+        type: str
+        default: ""
+        description: Assertion attribute holding the username. Empty uses the preset.
+      aap_saml_attr_email:
+        type: str
+        default: ""
+        description: Assertion attribute holding the email address. Empty uses the preset.
+      aap_saml_attr_first_name:
+        type: str
+        default: ""
+        description: Assertion attribute holding the first name. Empty uses the preset.
+      aap_saml_attr_last_name:
+        type: str
+        default: ""
+        description: Assertion attribute holding the last name. Empty uses the preset.
+      aap_saml_attr_user_permanent_id:
+        type: str
+        default: ""
+        description:
+          - Assertion attribute holding an immutable user ID. V(name_id) uses the SAML NameID. Empty uses the preset.
+      aap_saml_attr_groups:
+        type: str
+        default: ""
+        description: Assertion attribute holding group membership. Empty uses the preset.
+
+      # --- Service provider ------------------------------------------------
+      aap_saml_sp_entity_id:
+        type: str
+        description: SP entity ID (audience). Defaults to the gateway URL.
+      aap_saml_sp_cert:
+        type: str
+        default: ""
+        description: SP public certificate as PEM content.
+      aap_saml_sp_cert_file:
+        type: str
+        default: ""
+        description: Path on the control node to the SP public certificate (PEM).
+      aap_saml_sp_private_key:
+        type: str
+        default: ""
+        no_log: true
+        description: SP private key as PEM content. Store it in Ansible Vault.
+      aap_saml_sp_private_key_file:
+        type: str
+        default: ""
+        description: Path on the control node to the SP private key (PEM).
+      aap_saml_sp_generate_cert:
+        type: bool
+        default: false
+        description:
+          - Generate a self-signed SP keypair in O(aap_saml_sp_cert_dir) when no SP cert/key is supplied.
+          - Requires C(community.crypto) and the Python C(cryptography) library on the control node.
+      aap_saml_sp_cert_dir:
+        type: str
+        description: Control-node directory for the generated SP keypair. Defaults to C(<playbook_dir>/saml_sp_certs).
+      aap_saml_sp_cert_common_name:
+        type: str
+        description: Common name of the generated SP certificate. Defaults to the gateway hostname.
+      aap_saml_sp_cert_valid_days:
+        type: int
+        default: 3650
+        description: Validity of the generated SP certificate in days.
+      aap_saml_sp_key_size:
+        type: int
+        default: 4096
+        description: RSA key size of the generated SP private key.
+      aap_saml_sp_cert_force_regenerate:
+        type: bool
+        default: false
+        description: Regenerate the SP keypair even if it already exists.
+      aap_saml_org_info:
+        type: dict
+        description: SP organization info, keyed by language (C(en-US)) with C(url), C(name) and C(displayname).
+      aap_saml_contact_name:
+        type: str
+        default: AAP Administrators
+        description: Name used for the default technical and support contacts.
+      aap_saml_contact_email:
+        type: str
+        default: ""
+        description: Email used for the default technical and support contacts. Required unless both contact dicts are overridden.
+      aap_saml_technical_contact:
+        type: dict
+        description: SP technical contact (C(givenName), C(emailAddress)).
+      aap_saml_support_contact:
+        type: dict
+        description: SP support contact (C(givenName), C(emailAddress)).
+      aap_saml_sp_extra:
+        type: dict
+        description: "Extra python-saml SP settings. Defaults to C({requestedAuthnContext: false})."
+      aap_saml_security_config:
+        type: dict
+        default: {}
+        description: python-saml security settings, for example C(wantAssertionsSigned) or C(authnRequestsSigned).
+      aap_saml_extra_data:
+        type: list
+        elements: raw
+        default: []
+        description: IdP attributes to store as user extra_data.
+      aap_saml_callback_url:
+        type: str
+        default: ""
+        description: Override the ACS URL. Empty lets the gateway generate it from the slug.
+      aap_saml_configuration_overrides:
+        type: dict
+        default: {}
+        description: Recursively merged over the generated authenticator configuration.
+
+      # --- Authenticator maps ----------------------------------------------
+      aap_saml_authenticator_maps:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Authenticator maps to manage for this authenticator.
+          - Keys are C(name), C(map_type), C(organization), C(team), C(role), C(groups) (shorthand for
+            C(triggers.groups.has_or)), C(triggers), C(revoke), C(order) and C(state).
+      aap_saml_map_revoke_default:
+        type: bool
+        default: true
+        description: Default C(revoke) for maps that do not set it.
+      aap_saml_superuser_groups:
+        type: list
+        elements: str
+        default: []
+        description: IdP groups whose members become platform superusers. Empty removes the map.
+      aap_saml_allowed_groups:
+        type: list
+        elements: str
+        default: []
+        description: When set, only members of these IdP groups may log in through SAML. Empty removes the map.
+      aap_saml_manage_organizations_and_teams:
+        type: bool
+        default: false
+        description: Create organizations and teams referenced by present maps if they do not exist.
+
+      # --- Output ----------------------------------------------------------
+      aap_saml_retrieve_sp_info:
+        type: bool
+        default: true
+        description: Read back the ACS URL and SP metadata after configuration and print next steps.
+      aap_saml_sp_metadata_dest:
+        type: str
+        default: ""
+        description: Control-node path to write the SP metadata XML to. Empty skips writing.

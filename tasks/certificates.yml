@@ -1,0 +1,90 @@
+---
+# Resolve the SP keypair and IdP certificate to PEM strings.
+# Precedence: inline content -> file on the control node -> generated keypair.
+
+- name: Decide whether an SP keypair must be generated
+  ansible.builtin.set_fact:
+    __aap_saml_sp_generate: >-
+      {{ aap_saml_sp_generate_cert | bool
+      and (aap_saml_sp_cert | length == 0 and aap_saml_sp_cert_file | length == 0)
+      and (aap_saml_sp_private_key | length == 0 and aap_saml_sp_private_key_file | length == 0) }}
+    __aap_saml_sp_generated_cert_path: "{{ aap_saml_sp_cert_dir }}/sp-cert.pem"
+    __aap_saml_sp_generated_key_path: "{{ aap_saml_sp_cert_dir }}/sp-key.pem"
+
+- name: Generate a self-signed SP keypair
+  when: __aap_saml_sp_generate | bool
+  delegate_to: localhost
+  run_once: true
+  block:
+    - name: Create the SP certificate directory
+      ansible.builtin.file:
+        path: "{{ aap_saml_sp_cert_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Generate the SP private key
+      community.crypto.openssl_privatekey:
+        path: "{{ __aap_saml_sp_generated_key_path }}"
+        type: RSA
+        size: "{{ aap_saml_sp_key_size }}"
+        mode: "0600"
+        force: "{{ aap_saml_sp_cert_force_regenerate | bool }}"
+      register: __aap_saml_sp_key_result
+
+    - name: Generate the SP certificate signing request
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ __aap_saml_sp_generated_key_path }}"
+        common_name: "{{ aap_saml_sp_cert_common_name }}"
+        subject_alt_name: "DNS:{{ aap_saml_sp_cert_common_name }}"
+        key_usage: [digitalSignature, keyEncipherment]
+        key_usage_critical: true
+      register: __aap_saml_sp_csr
+      # The CSR is only an input to the self-signed cert below.
+      changed_when: false
+
+    - name: Generate the self-signed SP certificate
+      community.crypto.x509_certificate:
+        path: "{{ __aap_saml_sp_generated_cert_path }}"
+        csr_content: "{{ __aap_saml_sp_csr.csr }}"
+        privatekey_path: "{{ __aap_saml_sp_generated_key_path }}"
+        provider: selfsigned
+        selfsigned_not_after: "+{{ aap_saml_sp_cert_valid_days }}d"
+        mode: "0644"
+        force: "{{ aap_saml_sp_cert_force_regenerate | bool or __aap_saml_sp_key_result is changed }}"
+
+- name: Load SP and IdP certificate material
+  ansible.builtin.set_fact:
+    __aap_saml_sp_cert_pem: >-
+      {{ aap_saml_sp_cert if aap_saml_sp_cert | length > 0
+      else lookup('ansible.builtin.file', aap_saml_sp_cert_file if aap_saml_sp_cert_file | length > 0
+      else __aap_saml_sp_generated_cert_path) }}
+    __aap_saml_sp_key_pem: >-
+      {{ aap_saml_sp_private_key if aap_saml_sp_private_key | length > 0
+      else lookup('ansible.builtin.file', aap_saml_sp_private_key_file if aap_saml_sp_private_key_file | length > 0
+      else __aap_saml_sp_generated_key_path) }}
+    __aap_saml_idp_cert_pem: >-
+      {{ aap_saml_idp_cert if aap_saml_idp_cert | length > 0
+      else lookup('ansible.builtin.file', aap_saml_idp_cert_file) }}
+  no_log: "{{ aap_saml_no_log }}"
+
+- name: Assert certificate material looks like PEM
+  ansible.builtin.assert:
+    that:
+      - "'BEGIN CERTIFICATE' in __aap_saml_sp_cert_pem"
+      - "'PRIVATE KEY' in __aap_saml_sp_key_pem"
+      - "'BEGIN CERTIFICATE' in __aap_saml_idp_cert_pem"
+    fail_msg: >-
+      The SP certificate, SP private key and IdP certificate must all be PEM encoded
+      (-----BEGIN CERTIFICATE----- / -----BEGIN ... PRIVATE KEY-----). If your IdP gave
+      you a bare base64 certificate, wrap it in BEGIN/END CERTIFICATE lines.
+    quiet: true
+  no_log: "{{ aap_saml_no_log }}"
+
+- name: Remind operator to persist the generated SP keypair
+  when: __aap_saml_sp_generate | bool
+  ansible.builtin.debug:
+    msg: >-
+      A self-signed SP keypair is in {{ aap_saml_sp_cert_dir }}. Store sp-key.pem in
+      Ansible Vault (or your secrets manager) and pass it back through
+      aap_saml_sp_private_key / aap_saml_sp_cert on later runs, especially from an
+      AAP execution environment where this directory does not persist.

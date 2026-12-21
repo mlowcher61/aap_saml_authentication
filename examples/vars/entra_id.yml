@@ -1,0 +1,15 @@
+---
+# Microsoft Entra ID enterprise application (SAML).
+# Entra: Identifier (Entity ID) = SP Entity ID, Reply URL = ACS URL printed by the role.
+# Add a group claim ("Groups assigned to the application"); Entra sends group
+# object IDs unless configured otherwise, so map triggers must use those IDs.
+aap_saml_authenticator_name: Entra ID SAML
+aap_saml_idp_type: entra_id
+aap_saml_enabled: false
+
+aap_saml_idp_url: https://login.microsoftonline.com/TENANT_ID/saml2
+aap_saml_idp_entity_id: https://sts.windows.net/TENANT_ID/
+aap_saml_idp_cert_file: "{{ playbook_dir }}/certs/entra-idp-cert.pem"
+
+aap_saml_contact_email: automation@example.com
+aap_saml_sp_metadata_dest: "{{ playbook_dir }}/entra-sp-metadata.xml"

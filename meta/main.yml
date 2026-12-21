@@ -1,0 +1,27 @@
+---
+galaxy_info:
+  role_name: aap_saml_authentication
+  namespace: mlowcher61
+  author: mlowcher
+  description: >-
+    Configure SAML 2.0 single sign-on for the Ansible Automation Platform 2.5+
+    platform gateway (Okta, Microsoft Entra ID, Keycloak, ADFS or any SAML 2.0 IdP),
+    including IdP group to organization/team/RBAC authenticator maps.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: GenericLinux
+      versions: [all]
+  galaxy_tags:
+    - aap
+    - automationplatform
+    - gateway
+    - saml
+    - sso
+    - authentication
+    - okta
+    - entraid
+    - keycloak
+    - adfs
+
+dependencies: []

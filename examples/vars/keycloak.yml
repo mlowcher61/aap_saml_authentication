@@ -1,0 +1,13 @@
+---
+# Keycloak / Red Hat build of Keycloak SAML client.
+# Client ID = SP Entity ID, Valid redirect URIs / Master SAML Processing URL = ACS URL.
+aap_saml_authenticator_name: Keycloak SAML
+aap_saml_idp_type: keycloak
+aap_saml_enabled: false
+
+aap_saml_idp_url: https://keycloak.example.com/realms/REALM/protocol/saml
+aap_saml_idp_entity_id: https://keycloak.example.com/realms/REALM
+aap_saml_idp_cert_file: "{{ playbook_dir }}/certs/keycloak-idp-cert.pem"
+
+aap_saml_contact_email: automation@example.com
+aap_saml_sp_metadata_dest: "{{ playbook_dir }}/keycloak-sp-metadata.xml"

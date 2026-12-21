@@ -1,0 +1,13 @@
+---
+# Okta SAML 2.0 app integration.
+# Okta app: Single sign-on URL = ACS URL printed by the role, Audience URI = SP Entity ID.
+aap_saml_authenticator_name: Corporate Okta SAML
+aap_saml_idp_type: okta
+aap_saml_enabled: false
+
+aap_saml_idp_url: https://example.okta.com/app/APP_NAME/APP_ID/sso/saml
+aap_saml_idp_entity_id: http://www.okta.com/APP_ID
+aap_saml_idp_cert_file: "{{ playbook_dir }}/certs/okta-idp-cert.pem"
+
+aap_saml_contact_email: automation@example.com
+aap_saml_sp_metadata_dest: "{{ playbook_dir }}/okta-sp-metadata.xml"

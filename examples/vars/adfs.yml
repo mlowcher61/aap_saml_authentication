@@ -1,0 +1,15 @@
+---
+# Active Directory Federation Services relying party trust.
+# Import the SP metadata (or set the Relying party identifier = SP Entity ID and
+# SAML Assertion Consumer endpoint = ACS URL). Issue UPN, E-Mail, Given-Name,
+# Surname and Token-Groups (unqualified) claims, plus a NameID claim rule.
+aap_saml_authenticator_name: ADFS SAML
+aap_saml_idp_type: adfs
+aap_saml_enabled: false
+
+aap_saml_idp_url: https://adfs.example.com/adfs/ls/
+aap_saml_idp_entity_id: http://adfs.example.com/adfs/services/trust
+aap_saml_idp_cert_file: "{{ playbook_dir }}/certs/adfs-idp-cert.pem"
+
+aap_saml_contact_email: automation@example.com
+aap_saml_sp_metadata_dest: "{{ playbook_dir }}/adfs-sp-metadata.xml"

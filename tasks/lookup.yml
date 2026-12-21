@@ -1,0 +1,18 @@
+---
+# Read-only GET of the authenticator by name; sets __aap_saml_lookup.
+# Runs in check mode too so diffs and SP info stay accurate.
+- name: Look up the SAML authenticator in the gateway API
+  ansible.builtin.uri:
+    url: "{{ __aap_saml_base_url }}/api/gateway/v1/authenticators/?name={{ aap_saml_authenticator_name | urlencode }}"
+    method: GET
+    headers: "{{ {'Authorization': 'Bearer ' ~ __aap_saml_token_value} if __aap_saml_use_token | bool else {} }}"
+    url_username: "{{ omit if __aap_saml_use_token | bool else aap_saml_username }}"
+    url_password: "{{ omit if __aap_saml_use_token | bool else aap_saml_password }}"
+    force_basic_auth: "{{ not (__aap_saml_use_token | bool) }}"
+    validate_certs: "{{ aap_saml_validate_certs | bool }}"
+    timeout: "{{ aap_saml_request_timeout | int }}"
+    return_content: true
+    status_code: 200
+  register: __aap_saml_lookup
+  check_mode: false
+  no_log: "{{ aap_saml_no_log }}"

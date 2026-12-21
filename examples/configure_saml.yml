@@ -1,0 +1,15 @@
+---
+# Usage (from the repository root, with the role on your roles_path):
+#   ansible-galaxy collection install -r requirements.yml
+#   ansible-playbook examples/configure_saml.yml \
+#     -e @examples/vars/okta.yml -e @examples/vars/authenticator_maps.yml \
+#     -e @examples/vars/vault.yml --ask-vault-pass
+#
+# Re-run with -e aap_saml_enabled=true once the IdP side is configured.
+- name: Configure SAML authentication on Ansible Automation Platform
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  roles:
+    - role: aap_saml_authentication

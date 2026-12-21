@@ -1,0 +1,83 @@
+---
+# Read back what the gateway generated so the IdP side can be completed:
+#   - configuration.CALLBACK_URL  -> SAML Assertion Consumer Service (ACS) URL
+#   - related.metadata            -> /api/gateway/v1/authenticators/<id>/metadata/
+# These GETs are read-only, so they also run in check mode.
+
+- name: Read the authenticator back from the gateway
+  ansible.builtin.import_tasks: lookup.yml
+
+- name: Assert the SAML authenticator was found
+  ansible.builtin.assert:
+    that:
+      - __aap_saml_lookup.json.count | int == 1
+    fail_msg: "Expected exactly one authenticator named '{{ aap_saml_authenticator_name }}', found {{ __aap_saml_lookup.json.count }}."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Collect SAML service provider details
+  when: __aap_saml_lookup.json.count | int == 1
+  block:
+    - name: Record ACS URL and SP metadata URL
+      ansible.builtin.set_fact:
+        aap_saml_authenticator_id: "{{ __aap_saml_authenticator.id }}"
+        aap_saml_authenticator_slug_actual: "{{ __aap_saml_authenticator.slug }}"
+        aap_saml_acs_url: "{{ __aap_saml_authenticator.configuration.CALLBACK_URL | default('') }}"
+        aap_saml_sp_metadata_url: >-
+          {{ __aap_saml_base_url ~ (__aap_saml_authenticator.related.metadata
+          | default('/api/gateway/v1/authenticators/' ~ __aap_saml_authenticator.id ~ '/metadata/')) }}
+      vars:
+        __aap_saml_authenticator: "{{ __aap_saml_lookup.json.results[0] }}"
+
+    - name: Download the SP metadata XML
+      ansible.builtin.uri:
+        url: "{{ aap_saml_sp_metadata_url }}"
+        method: GET
+        headers: "{{ {'Authorization': 'Bearer ' ~ __aap_saml_token_value} if __aap_saml_use_token | bool else {} }}"
+        url_username: "{{ omit if __aap_saml_use_token | bool else aap_saml_username }}"
+        url_password: "{{ omit if __aap_saml_use_token | bool else aap_saml_password }}"
+        force_basic_auth: "{{ not (__aap_saml_use_token | bool) }}"
+        validate_certs: "{{ aap_saml_validate_certs | bool }}"
+        timeout: "{{ aap_saml_request_timeout | int }}"
+        return_content: true
+        status_code: 200
+      register: __aap_saml_metadata
+      check_mode: false
+      no_log: "{{ aap_saml_no_log }}"
+
+    - name: Record SP metadata
+      ansible.builtin.set_fact:
+        aap_saml_sp_metadata: "{{ __aap_saml_metadata.content }}"
+        aap_saml_sp_metadata_valid: "{{ 'EntityDescriptor' in __aap_saml_metadata.content }}"
+
+    - name: Warn when the gateway could not build SP metadata
+      when: not aap_saml_sp_metadata_valid | bool
+      ansible.builtin.debug:
+        msg: "WARNING: the gateway returned errors instead of SP metadata: {{ aap_saml_sp_metadata }}"
+
+    - name: Write the SP metadata XML to the control node
+      when:
+        - aap_saml_sp_metadata_dest | length > 0
+        - aap_saml_sp_metadata_valid | bool
+      delegate_to: localhost
+      ansible.builtin.copy:
+        content: "{{ aap_saml_sp_metadata }}"
+        dest: "{{ aap_saml_sp_metadata_dest }}"
+        mode: "0644"
+
+    - name: Show IdP registration details and next steps
+      ansible.builtin.debug:
+        msg:
+          - "Authenticator     : {{ aap_saml_authenticator_name }} (id {{ aap_saml_authenticator_id }}, slug {{ aap_saml_authenticator_slug_actual }})"
+          - "Enabled           : {{ aap_saml_enabled | bool }}"
+          - "SP Entity ID      : {{ aap_saml_sp_entity_id }}"
+          - "ACS (Reply) URL   : {{ aap_saml_acs_url }}"
+          - "SP metadata URL   : {{ aap_saml_sp_metadata_url }}"
+          - "SP metadata file  : {{ aap_saml_sp_metadata_dest if aap_saml_sp_metadata_dest | length > 0 else '(not written; set aap_saml_sp_metadata_dest)' }}"
+          - "Next steps        : {{ __aap_saml_next_steps }}"
+      vars:
+        __aap_saml_next_steps: >-
+          {{ 'Register the SP Entity ID and ACS URL (or upload the SP metadata) in the IdP application,
+          assign users/groups to it, then re-run with aap_saml_enabled=true.'
+          if not aap_saml_enabled | bool else
+          'SAML is enabled. Test a login in a private browser window while keeping a local admin session open.' }}

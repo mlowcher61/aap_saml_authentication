@@ -1,0 +1,22 @@
+# Secrets & key material — never commit
+*.key
+*.pem
+*.crt
+*.csr
+saml_sp_certs/
+examples/vars/vault.yml
+*-sp-metadata.xml
+
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+collections/
+*.retry
+
+# Editor
+.DS_Store
+
+# Test artifacts
+tests/.test_artifacts/
+.ansible/

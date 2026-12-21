@@ -1,0 +1,7 @@
+---
+collections:
+  # ansible.platform is certified content: configure Automation Hub (or a private
+  # automation hub) as a Galaxy server in ansible.cfg, or use an EE that ships it.
+  - name: ansible.platform      # gateway authenticator / authenticator_map (AAP 2.5+)
+    version: ">=2.5.0"
+  - name: community.crypto      # only needed when aap_saml_sp_generate_cert=true

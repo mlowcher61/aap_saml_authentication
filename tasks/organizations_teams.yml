@@ -1,0 +1,23 @@
+---
+- name: Ensure organizations referenced by SAML maps exist
+  ansible.platform.organization:
+    name: "{{ item }}"
+    state: present
+  loop: >-
+    {{ __aap_saml_present_maps
+    | selectattr('organization', 'defined')
+    | map(attribute='organization')
+    | unique | list }}
+
+- name: Ensure teams referenced by SAML maps exist
+  ansible.platform.team:
+    name: "{{ item.team }}"
+    organization: "{{ item.organization }}"
+    state: present
+  loop: >-
+    {{ __aap_saml_present_maps
+    | selectattr('organization', 'defined')
+    | selectattr('team', 'defined')
+    | list }}
+  loop_control:
+    label: "{{ item.organization }}/{{ item.team }}"

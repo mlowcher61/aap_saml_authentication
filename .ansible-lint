@@ -1,0 +1,8 @@
+---
+profile: production
+exclude_paths:
+  - .github/
+  - collections/
+  - examples/vars/vault.yml.example
+skip_list:
+  - var-naming[no-role-prefix]   # role uses the shorter, documented aap_saml_ prefix

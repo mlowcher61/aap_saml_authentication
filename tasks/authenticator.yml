@@ -1,0 +1,76 @@
+---
+# Field names come from django-ansible-base:
+# ansible_base/authentication/authenticator_plugins/saml.py (SAMLConfiguration)
+
+- name: Build the SAML authenticator configuration
+  ansible.builtin.set_fact:
+    __aap_saml_configuration: >-
+      {{ __aap_saml_config_base
+      | combine(__aap_saml_config_callback, aap_saml_configuration_overrides, recursive=true) }}
+  vars:
+    __aap_saml_config_base:
+      SP_ENTITY_ID: "{{ aap_saml_sp_entity_id }}"
+      SP_PUBLIC_CERT: "{{ __aap_saml_sp_cert_pem }}"
+      SP_PRIVATE_KEY: "{{ __aap_saml_sp_key_pem }}"
+      ORG_INFO: "{{ aap_saml_org_info }}"
+      TECHNICAL_CONTACT: "{{ aap_saml_technical_contact }}"
+      SUPPORT_CONTACT: "{{ aap_saml_support_contact }}"
+      SP_EXTRA: "{{ aap_saml_sp_extra }}"
+      SECURITY_CONFIG: "{{ aap_saml_security_config }}"
+      EXTRA_DATA: "{{ aap_saml_extra_data }}"
+      IDP_URL: "{{ aap_saml_idp_url }}"
+      IDP_ENTITY_ID: "{{ aap_saml_idp_entity_id }}"
+      IDP_X509_CERT: "{{ __aap_saml_idp_cert_pem }}"
+      IDP_ATTR_USERNAME: "{{ __aap_saml_attributes.username }}"
+      IDP_ATTR_EMAIL: "{{ __aap_saml_attributes.email }}"
+      IDP_ATTR_FIRST_NAME: "{{ __aap_saml_attributes.first_name }}"
+      IDP_ATTR_LAST_NAME: "{{ __aap_saml_attributes.last_name }}"
+      IDP_ATTR_USER_PERMANENT_ID: "{{ __aap_saml_attributes.user_permanent_id }}"
+      IDP_GROUPS: "{{ __aap_saml_attributes.groups }}"
+    # Omitted unless overridden so the gateway derives the ACS URL from the slug.
+    __aap_saml_config_callback: "{{ {'CALLBACK_URL': aap_saml_callback_url} if aap_saml_callback_url | length > 0 else {} }}"
+  no_log: "{{ aap_saml_no_log }}"
+  tags: [aap_saml_build]
+
+# ansible.platform compares "configuration" as a whole, and the API always
+# returns SP_PRIVATE_KEY as "$encrypted$" (plus a server-generated
+# CALLBACK_URL), so the module would PATCH on every run. Compare everything
+# except those fields ourselves and only call the module when something
+# differs. Skipping the key is safe: the gateway rejects a cert that does not
+# match the key, so a key rotation always changes SP_PUBLIC_CERT too.
+- name: Read the current authenticator state
+  ansible.builtin.import_tasks: lookup.yml
+
+- name: Decide whether the authenticator needs to be created or updated
+  ansible.builtin.set_fact:
+    __aap_saml_needs_update: >-
+      {{ aap_saml_force_update | bool
+      or __aap_saml_lookup.json.count | int != 1
+      or __aap_saml_current.type != __aap_saml_authenticator_type
+      or __aap_saml_current.enabled != (aap_saml_enabled | bool)
+      or __aap_saml_current.create_objects != (aap_saml_create_objects | bool)
+      or __aap_saml_current.remove_users != (aap_saml_remove_users | bool)
+      or (aap_saml_authenticator_slug | length > 0 and __aap_saml_current.slug != aap_saml_authenticator_slug)
+      or aap_saml_auto_migrate_users_to | length > 0
+      or (__aap_saml_current.configuration | default({}) | dict2items | rejectattr('key', 'in', __aap_saml_ignored_keys) | items2dict)
+      != (__aap_saml_configuration | dict2items | rejectattr('key', 'in', __aap_saml_ignored_keys) | items2dict) }}
+  vars:
+    __aap_saml_current: "{{ __aap_saml_lookup.json.results[0] | default({}) }}"
+    __aap_saml_ignored_keys: "{{ ['SP_PRIVATE_KEY'] + ([] if aap_saml_callback_url | length > 0 else ['CALLBACK_URL']) }}"
+  no_log: "{{ aap_saml_no_log }}"
+  tags: [aap_saml_build]
+
+- name: Configure the SAML authenticator
+  when: __aap_saml_needs_update | bool
+  ansible.platform.authenticator:
+    name: "{{ aap_saml_authenticator_name }}"
+    slug: "{{ aap_saml_authenticator_slug | default(omit, true) }}"
+    type: "{{ __aap_saml_authenticator_type }}"
+    enabled: "{{ aap_saml_enabled | bool }}"
+    create_objects: "{{ aap_saml_create_objects | bool }}"
+    remove_users: "{{ aap_saml_remove_users | bool }}"
+    auto_migrate_users_to: "{{ aap_saml_auto_migrate_users_to | default(omit, true) }}"
+    configuration: "{{ __aap_saml_configuration }}"
+    state: present
+  register: aap_saml_authenticator_result
+  no_log: "{{ aap_saml_no_log }}"

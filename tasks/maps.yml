@@ -1,0 +1,23 @@
+---
+# Trigger schema: django-ansible-base
+# ansible_base/authentication/utils/trigger_definition.py
+
+- name: Configure SAML authenticator maps
+  ansible.platform.authenticator_map:
+    name: "{{ item.name }}"
+    authenticator: "{{ aap_saml_authenticator_name }}"
+    map_type: "{{ item.map_type | default(omit) }}"
+    organization: "{{ item.organization | default(omit) }}"
+    team: "{{ item.team | default(omit) }}"
+    role: "{{ item.role | default(__aap_saml_default_roles[item.map_type | default('')] | default(omit)) }}"
+    triggers: >-
+      {{ item.triggers if item.triggers is defined
+      else ({'groups': {'has_or': [item.groups] if item.groups is string else item.groups}}
+      if item.groups | default([]) | length > 0 else omit) }}
+    revoke: "{{ item.revoke | default(aap_saml_map_revoke_default) | bool }}"
+    order: "{{ item.order | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+  loop: "{{ __aap_saml_all_maps }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.map_type | default('-') }}, {{ item.state | default('present') }})"
+  register: aap_saml_authenticator_maps_result

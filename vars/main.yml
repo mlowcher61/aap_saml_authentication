@@ -1,0 +1,94 @@
+---
+# Internal constants and derived values. Do not override; use defaults/main.yml.
+
+__aap_saml_authenticator_type: ansible_base.authentication.authenticator_plugins.saml
+
+__aap_saml_valid_states: [present, absent]
+__aap_saml_valid_idp_types: [generic, okta, entra_id, keycloak, adfs]
+__aap_saml_valid_map_types: [allow, is_superuser, team, organization, role]
+
+# Default RBAC role definition per map type when a map omits "role".
+__aap_saml_default_roles:
+  team: Team Member
+  organization: Organization Member
+
+# Attribute names each IdP sends in the SAML assertion with the IdP-side setup
+# documented in README.md ("Identity provider setup").
+__aap_saml_idp_presets:
+  generic:
+    username: username
+    email: email
+    first_name: firstName
+    last_name: lastName
+    user_permanent_id: name_id
+    groups: groups
+  okta:
+    username: username                # attribute statement -> user.login
+    email: email                      # attribute statement -> user.email
+    first_name: firstName             # attribute statement -> user.firstName
+    last_name: lastName               # attribute statement -> user.lastName
+    user_permanent_id: userId         # attribute statement -> user.id (immutable)
+    groups: groups                    # group attribute statement
+  keycloak:
+    username: username                # User Property mapper -> username
+    email: email                      # User Property mapper -> email
+    first_name: firstName             # User Property mapper -> firstName
+    last_name: lastName               # User Property mapper -> lastName
+    user_permanent_id: name_id        # set the client Name ID format to persistent
+    groups: groups                    # Group list mapper, "Full group path" off
+  entra_id:
+    username: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name
+    email: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress
+    first_name: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname
+    last_name: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname
+    user_permanent_id: http://schemas.microsoft.com/identity/claims/objectidentifier
+    groups: http://schemas.microsoft.com/ws/2008/06/identity/claims/groups
+  adfs:
+    username: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn
+    email: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress
+    first_name: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname
+    last_name: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname
+    user_permanent_id: name_id
+    groups: http://schemas.xmlsoap.org/claims/Group
+
+# Gateway base URL with a scheme and without a trailing slash.
+__aap_saml_base_url: >-
+  {{ (aap_saml_hostname is match('^https?://'))
+  | ternary(aap_saml_hostname, 'https://' ~ aap_saml_hostname)
+  | regex_replace('/+$', '') }}
+
+# Token may be a plain string or the dict returned by ansible.platform.token.
+__aap_saml_token_value: >-
+  {{ (aap_saml_token is mapping) | ternary(aap_saml_token.token | default(''), aap_saml_token | default('', true)) }}
+__aap_saml_use_token: "{{ __aap_saml_token_value | length > 0 }}"
+
+# Effective attribute names: explicit aap_saml_attr_* wins over the preset.
+__aap_saml_preset: "{{ __aap_saml_idp_presets[aap_saml_idp_type] | default(__aap_saml_idp_presets.generic) }}"
+__aap_saml_attributes:
+  username: "{{ aap_saml_attr_username | default(__aap_saml_preset.username, true) }}"
+  email: "{{ aap_saml_attr_email | default(__aap_saml_preset.email, true) }}"
+  first_name: "{{ aap_saml_attr_first_name | default(__aap_saml_preset.first_name, true) }}"
+  last_name: "{{ aap_saml_attr_last_name | default(__aap_saml_preset.last_name, true) }}"
+  user_permanent_id: "{{ aap_saml_attr_user_permanent_id | default(__aap_saml_preset.user_permanent_id, true) }}"
+  groups: "{{ aap_saml_attr_groups | default(__aap_saml_preset.groups, true) }}"
+
+# Convenience maps are always declared; an empty group list means "absent" so
+# that clearing the list also removes the map from the gateway.
+__aap_saml_convenience_maps:
+  - name: "{{ aap_saml_authenticator_name }} - Allowed Groups"
+    map_type: allow
+    groups: "{{ aap_saml_allowed_groups }}"
+    revoke: true
+    order: 0
+    state: "{{ (aap_saml_allowed_groups | length > 0) | ternary('present', 'absent') }}"
+  - name: "{{ aap_saml_authenticator_name }} - Superusers"
+    map_type: is_superuser
+    groups: "{{ aap_saml_superuser_groups }}"
+    revoke: true
+    order: 1
+    state: "{{ (aap_saml_superuser_groups | length > 0) | ternary('present', 'absent') }}"
+
+__aap_saml_all_maps: "{{ __aap_saml_convenience_maps + aap_saml_authenticator_maps }}"
+__aap_saml_present_maps: >-
+  {{ __aap_saml_all_maps | rejectattr('state', 'defined') | list
+  + __aap_saml_all_maps | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}

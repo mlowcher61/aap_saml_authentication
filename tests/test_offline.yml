@@ -1,0 +1,122 @@
+---
+# Offline test: exercises input validation, SP keypair generation, IdP cert
+# loading and configuration building without contacting a gateway.
+#
+#   ANSIBLE_ROLES_PATH=.. ansible-playbook tests/test_offline.yml \
+#     --tags aap_saml_preflight,aap_saml_certificates,aap_saml_build,test
+#
+# Drift detection: no drift is expected by default; flip any setting and
+# expect an update, e.g. -e aap_saml_enabled=true -e __test_expect_update=true
+- name: Offline test of aap_saml_authentication
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    __test_dir: "{{ playbook_dir }}/.test_artifacts"
+    aap_saml_hostname: aap.example.com
+    aap_saml_token: not-a-real-token
+    aap_saml_no_log: false
+    aap_saml_idp_type: entra_id
+    aap_saml_attr_groups: groups-override
+    aap_saml_idp_url: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/saml2
+    aap_saml_idp_entity_id: https://sts.windows.net/00000000-0000-0000-0000-000000000000/
+    aap_saml_idp_cert_file: "{{ __test_dir }}/idp-cert.pem"
+    aap_saml_sp_generate_cert: true
+    aap_saml_sp_cert_dir: "{{ __test_dir }}/sp"
+    aap_saml_sp_key_size: 2048
+    aap_saml_contact_email: automation@example.com
+    aap_saml_security_config:
+      wantAssertionsSigned: true
+    aap_saml_superuser_groups: [AAP-Platform-Admins]
+    aap_saml_authenticator_maps:
+      - name: Linux Administrators
+        map_type: team
+        organization: Infrastructure
+        team: Linux
+        groups: AAP-Linux-Admins
+
+    # Simulated gateway GET response (the real lookup task is skipped by tags):
+    # identical to the desired state apart from the write-only/server-side fields.
+    __aap_saml_lookup:
+      json:
+        count: 1
+        results:
+          - id: 7
+            slug: corporate-saml
+            type: ansible_base.authentication.authenticator_plugins.saml
+            enabled: false
+            create_objects: true
+            remove_users: false
+            # Baseline = desired config with fixed values for the fields the
+            # drift scenarios change, plus the server-side fields.
+            configuration: >-
+              {{ __aap_saml_configuration | combine({
+              'SP_PRIVATE_KEY': '$encrypted$',
+              'CALLBACK_URL': 'https://aap.example.com/api/gateway/social/complete/corporate-saml/',
+              'IDP_ATTR_EMAIL': 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress'}) }}
+
+  pre_tasks:
+    - name: Create the test artifact directory
+      ansible.builtin.file:
+        path: "{{ __test_dir }}"
+        state: directory
+        mode: "0700"
+      tags: [always]
+
+    - name: Generate a stand-in IdP key
+      community.crypto.openssl_privatekey:
+        path: "{{ __test_dir }}/idp-key.pem"
+        size: 2048
+        mode: "0600"
+      tags: [always]
+
+    - name: Generate a stand-in IdP CSR
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ __test_dir }}/idp-key.pem"
+        common_name: idp.example.com
+      register: __test_idp_csr
+      changed_when: false
+      tags: [always]
+
+    - name: Generate a stand-in IdP certificate
+      community.crypto.x509_certificate:
+        path: "{{ __test_dir }}/idp-cert.pem"
+        csr_content: "{{ __test_idp_csr.csr }}"
+        privatekey_path: "{{ __test_dir }}/idp-key.pem"
+        provider: selfsigned
+        mode: "0644"
+      tags: [always]
+
+  roles:
+    - role: aap_saml_authentication
+
+  post_tasks:
+    - name: Assert the generated configuration
+      ansible.builtin.assert:
+        that:
+          - __aap_saml_base_url == 'https://aap.example.com'
+          - __aap_saml_configuration.SP_ENTITY_ID == 'https://aap.example.com'
+          - "'BEGIN CERTIFICATE' in __aap_saml_configuration.SP_PUBLIC_CERT"
+          - "'PRIVATE KEY' in __aap_saml_configuration.SP_PRIVATE_KEY"
+          - "'BEGIN CERTIFICATE' in __aap_saml_configuration.IDP_X509_CERT"
+          - __aap_saml_configuration.IDP_ATTR_USER_PERMANENT_ID == 'http://schemas.microsoft.com/identity/claims/objectidentifier'
+          - __aap_saml_configuration.IDP_GROUPS == 'groups-override'
+          - __aap_saml_configuration.TECHNICAL_CONTACT.emailAddress == 'automation@example.com'
+          - __aap_saml_configuration.ORG_INFO['en-US'].url == 'https://aap.example.com'
+          - __aap_saml_configuration.SECURITY_CONFIG.wantAssertionsSigned
+          - "'CALLBACK_URL' not in __aap_saml_configuration or aap_saml_callback_url | length > 0"
+          - __aap_saml_all_maps | length == 3
+          - (__aap_saml_all_maps | selectattr('map_type', 'equalto', 'allow') | first).state == 'absent'
+          - (__aap_saml_all_maps | selectattr('map_type', 'equalto', 'is_superuser') | first).state == 'present'
+          - __aap_saml_present_maps | length == 2
+          - __aap_saml_needs_update | bool == (__test_expect_update | default(false) | bool)
+        quiet: true
+      tags: [test]
+
+    - name: Assert the generated SP certificate exists
+      ansible.builtin.stat:
+        path: "{{ aap_saml_sp_cert_dir }}/sp-cert.pem"
+      register: __test_sp_cert
+      failed_when: not __test_sp_cert.stat.exists
+      tags: [test]

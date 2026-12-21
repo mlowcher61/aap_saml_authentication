@@ -1,0 +1,83 @@
+---
+- name: Assert gateway connection settings
+  ansible.builtin.assert:
+    that:
+      - aap_saml_state in __aap_saml_valid_states
+      - aap_saml_hostname | default('', true) | length > 0
+      - __aap_saml_use_token | bool or (aap_saml_username | default('', true) | length > 0 and aap_saml_password | default('', true) | length > 0)
+      - aap_saml_authenticator_name | length > 0
+    fail_msg: >-
+      aap_saml_state must be one of {{ __aap_saml_valid_states }}; aap_saml_hostname
+      (or aap_hostname / AAP_HOSTNAME) must be set; and either aap_saml_token or
+      aap_saml_username + aap_saml_password must be provided.
+    quiet: true
+
+- name: Assert identity provider and service provider settings
+  when: aap_saml_state == 'present'
+  ansible.builtin.assert:
+    that:
+      - aap_saml_idp_type in __aap_saml_valid_idp_types
+      - aap_saml_idp_url is match('^https?://')
+      - aap_saml_idp_entity_id | length > 0
+      - aap_saml_idp_cert | length > 0 or aap_saml_idp_cert_file | length > 0
+      - >-
+        aap_saml_sp_generate_cert | bool
+        or ((aap_saml_sp_cert | length > 0 or aap_saml_sp_cert_file | length > 0)
+        and (aap_saml_sp_private_key | length > 0 or aap_saml_sp_private_key_file | length > 0))
+      - aap_saml_technical_contact.givenName | default('') | length > 0
+      - aap_saml_technical_contact.emailAddress | default('') | length > 0
+      - aap_saml_support_contact.givenName | default('') | length > 0
+      - aap_saml_support_contact.emailAddress | default('') | length > 0
+      - __aap_saml_attributes.username | length > 0
+      - __aap_saml_attributes.user_permanent_id | length > 0
+    fail_msg: >-
+      Invalid SAML settings. Check that aap_saml_idp_type is one of {{ __aap_saml_valid_idp_types }},
+      aap_saml_idp_url is an http(s) URL, aap_saml_idp_entity_id is set, an IdP certificate is
+      supplied (aap_saml_idp_cert or aap_saml_idp_cert_file), an SP certificate AND private key are
+      supplied (content or *_file) or aap_saml_sp_generate_cert is true, and aap_saml_contact_email
+      (or the technical/support contact dicts) is set.
+    quiet: true
+
+- name: Assert authenticator map definitions
+  when: aap_saml_state == 'present'
+  ansible.builtin.assert:
+    that:
+      - item.name | default('') | length > 0
+      - item.state | default('present') in ['present', 'absent']
+      - item.state | default('present') == 'absent' or item.map_type | default('') in __aap_saml_valid_map_types
+      - item.state | default('present') == 'absent' or item.triggers is defined or item.groups | default([]) | length > 0
+      - item.state | default('present') == 'absent' or item.map_type | default('') not in ['team', 'organization'] or item.organization | default('') | length > 0
+      - item.state | default('present') == 'absent' or item.map_type | default('') != 'team' or item.team | default('') | length > 0
+      - item.state | default('present') == 'absent' or item.map_type | default('') != 'role' or item.role | default('') | length > 0
+    fail_msg: >-
+      Authenticator map '{{ item.name | default('<unnamed>') }}' is invalid. Each map needs a name; present
+      maps need map_type in {{ __aap_saml_valid_map_types }} plus either triggers or groups. Team maps
+      need organization and team, organization maps need organization, and role maps need role.
+    quiet: true
+  loop: "{{ aap_saml_authenticator_maps }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed>') }}"
+
+- name: Assert authenticator map names are unique
+  when: aap_saml_state == 'present'
+  ansible.builtin.assert:
+    that:
+      - __aap_saml_map_names | length == __aap_saml_map_names | unique | length
+    fail_msg: >-
+      Authenticator map names must be unique, including the built-in
+      '{{ aap_saml_authenticator_name }} - Allowed Groups' and
+      '{{ aap_saml_authenticator_name }} - Superusers' maps. Names: {{ __aap_saml_map_names }}
+    quiet: true
+  vars:
+    __aap_saml_map_names: "{{ __aap_saml_all_maps | map(attribute='name') | list }}"
+
+- name: Warn when SAML is enabled without any access-control maps
+  when:
+    - aap_saml_state == 'present'
+    - aap_saml_enabled | bool
+    - __aap_saml_present_maps | length == 0
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: SAML is being enabled with no authenticator maps. Any user the IdP
+      authenticates will be able to log in, but will not be placed in any organization
+      or team. Consider aap_saml_allowed_groups and aap_saml_authenticator_maps.

@@ -1,0 +1,13 @@
+---
+# Deletes the SAML authenticator (and its maps). Local authentication is untouched.
+#   ansible-playbook examples/remove_saml.yml -e aap_saml_authenticator_name="Corporate Okta SAML" \
+#     -e @examples/vars/vault.yml --ask-vault-pass
+- name: Remove SAML authentication from Ansible Automation Platform
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  roles:
+    - role: aap_saml_authentication
+      vars:
+        aap_saml_state: absent

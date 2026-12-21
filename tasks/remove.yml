@@ -1,0 +1,8 @@
+---
+# Deleting the authenticator cascades to its authenticator maps. Users that
+# were created through SAML remain; organizations/teams are not touched.
+- name: Remove the SAML authenticator
+  ansible.platform.authenticator:
+    name: "{{ aap_saml_authenticator_name }}"
+    state: absent
+  register: aap_saml_authenticator_result

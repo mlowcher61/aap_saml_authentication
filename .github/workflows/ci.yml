@@ -1,0 +1,48 @@
+---
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the role into a directory named after it
+        uses: actions/checkout@v4
+        with:
+          path: aap_saml_authentication
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible tooling
+        run: pip install ansible-core ansible-lint cryptography
+
+      # ansible.platform is published on Automation Hub, not public Galaxy, so CI
+      # installs the matching release tag from its public GitHub repository.
+      - name: Install collections
+        run: |
+          ansible-galaxy collection install community.crypto
+          ansible-galaxy collection install "git+https://github.com/ansible/ansible.platform.git,v2.7.20261215"
+
+      - name: ansible-lint (production profile)
+        working-directory: aap_saml_authentication
+        env:
+          ANSIBLE_ROLES_PATH: ".."
+        run: ansible-lint
+
+      - name: Offline role test
+        working-directory: aap_saml_authentication
+        env:
+          ANSIBLE_ROLES_PATH: ".."
+        run: >-
+          ansible-playbook tests/test_offline.yml
+          --tags aap_saml_preflight,aap_saml_certificates,aap_saml_build,test
